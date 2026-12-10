@@ -47,6 +47,7 @@ MASTER_SEED = 20261014
 
 OUTPUT = Path(__file__).resolve().parent / "results"
 
+
 def seed_for_run(task, d, method, run):
     """
     Return a reproducible seed for one experimental run.
@@ -61,6 +62,7 @@ def seed_for_run(task, d, method, run):
         [MASTER_SEED, task, d, METHODS.index(method), run]
     )
     return int(sequence.generate_state(1, dtype=np.uint32)[0])
+
 
 def exact_integral(d):
     """
@@ -92,6 +94,7 @@ def save_csv(path, rows):
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
+
 
 def run_once(task, d, method, seed):
     """
@@ -142,6 +145,8 @@ def run_once(task, d, method, seed):
     estimate using only the fresh final batch, with q_5 fixed.
     Do not use exact_integral anywhere inside this function.
     """
+    if task not in (1, 2):
+        raise ValueError(f"Unknown task: {task}")
     rng.seed(seed)
     two_regions = task == 2
 
@@ -150,24 +155,73 @@ def run_once(task, d, method, seed):
     trajectory = []
 
     if method in ("adaptive_0", "adaptive_0.2"):
-        # Implement learning and final sampling for the adaptive methods.
-        raise NotImplementedError
+        epsilon = 0.0 if method == "adaptive_0" else 0.2
+        trajectory.append({
+            "round": 0,
+            "mean": mean,
+            "tau": tau,
+            "pilot_ess": "",
+        })
+
+        for round_idx in range(1, ROUNDS + 1):
+            x_pilot = draw_proposal(BATCH_SIZE, d, mean, tau, epsilon)
+            q_pilot = proposal_density(x_pilot, mean, tau, epsilon)
+            z_pilot, _, _ = contributions(x_pilot, q_pilot, two_regions, crude=False)
+            alpha = normalized_contributions(z_pilot)
+            # Eq. (9), reusing the already-normalized alpha.
+            pilot_ess = float(1.0 / np.dot(alpha, alpha))
+            mean, tau = update_parameters(x_pilot, alpha, mean, tau)
+            trajectory.append({
+                "round": round_idx,
+                "mean": mean,
+                "tau": tau,
+                "pilot_ess": pilot_ess,
+            })
+
+        # Freeze q_5 and estimate J_d from a fresh final batch.
+        final_size = FINAL_SIZE
+        x_final = draw_proposal(final_size, d, mean, tau, epsilon)
+        q_final = proposal_density(x_final, mean, tau, epsilon)
+        z, z_plus, z_minus = contributions(x_final, q_final, two_regions, crude=False)
+        final_mean = mean
+        final_tau = tau
 
     elif method == "crude":
-        # Generate the final sample for crude Monte Carlo.
-        raise NotImplementedError
+        final_size = FIXED_SIZE
+        x_final = draw_proposal(final_size, d, 0.0, 1.0, 1.0)
+        z, z_plus, z_minus = contributions(x_final, None, two_regions, crude=True)
+        final_mean = ""
+        final_tau = ""
 
     elif method == "fixed":
-        # Generate the final sample for fixed importance sampling.
-        raise NotImplementedError
+        final_size = FIXED_SIZE
+        x_final = draw_proposal(final_size, d, 1.0, 1.0, 0.0)
+        q_final = normal_density(x_final, mean=1.0, tau=1.0)
+        z, z_plus, z_minus = contributions(x_final, q_final, two_regions, crude=False)
+        final_mean = ""
+        final_tau = ""
 
     else:
-        raise ValueError("Unknown method")
+        raise ValueError(f"Unknown method: {method}")
 
-    # Calculate the final estimate and final ESS fraction.
-    # For Task 2, also calculate the two component estimates.
-    # Assemble the result dictionary and return it with the trajectory.
-    raise NotImplementedError
+    estimate = float(np.mean(z))
+    ess_fraction = effective_sample_size(z) / final_size
+
+    result = {
+        "task": task,
+        "dimension": d,
+        "method": method,
+        "seed": seed,
+        "estimate": estimate,
+        "final_size": final_size,
+        "ess_fraction": ess_fraction,
+        "final_mean": final_mean,
+        "final_tau": final_tau,
+        "positive_estimate": float(np.mean(z_plus)) if two_regions else "",
+        "negative_estimate": float(np.mean(z_minus)) if two_regions else "",
+    }
+    return result, trajectory
+
 
 def summarize(results):
     """
@@ -197,7 +251,76 @@ def summarize(results):
     For median_ess_fraction, take the median of the individual
     runs' final ESS fractions; do not pool their samples.
     """
-    raise NotImplementedError
+    grouped = {}
+    for row in results:
+        key = (row["task"], row["dimension"], row["method"])
+        grouped.setdefault(key, []).append(row)
+
+    ordered_keys = sorted(
+        grouped.keys(),
+        key=lambda k: (k[0], k[1], METHODS.index(k[2])),
+    )
+
+    summary = []
+    for task, d, method in ordered_keys:
+        group = grouped[(task, d, method)]
+        rel_errors = np.array(
+            [row["relative_error"] for row in group], dtype=np.float64
+        )
+        ess_fractions = np.array(
+            [row["ess_fraction"] for row in group], dtype=np.float64
+        )
+        summary.append({
+            "task": task,
+            "dimension": d,
+            "method": method,
+            "runs": len(group),
+            "median_relative_error": float(np.median(rel_errors)),
+            "minimum_relative_error": float(np.min(rel_errors)),
+            "maximum_relative_error": float(np.max(rel_errors)),
+            "median_ess_fraction": float(np.median(ess_fractions)),
+        })
+
+    return summary
+
+
+def _run_setting(task, d, method, results, trajectories):
+    """Run REPEATS independent seeds for one (task, d, method) setting."""
+    benchmark = exact_integral(d)
+    half_benchmark = benchmark / 2.0
+
+    for run in range(1, REPEATS + 1):
+        seed = seed_for_run(task, d, method, run)
+        record, trajectory = run_once(task, d, method, seed)
+
+        record["run"] = run
+        record["exact_integral"] = benchmark
+        record["relative_error"] = float(
+            abs(record["estimate"] - benchmark) / benchmark
+        )
+        if task == 2:
+            record["positive_ratio"] = float(
+                record["positive_estimate"] / half_benchmark
+            )
+            record["negative_ratio"] = float(
+                record["negative_estimate"] / half_benchmark
+            )
+        else:
+            record["positive_ratio"] = ""
+            record["negative_ratio"] = ""
+
+        results.append(record)
+
+        for entry in trajectory:
+            trajectories.append({
+                "task": task,
+                "dimension": d,
+                "method": method,
+                "run": run,
+                "seed": seed,
+                **entry,
+            })
+
 
 def main():
     """
@@ -249,7 +372,22 @@ def main():
     results = []
     trajectories = []
 
-    raise NotImplementedError
+    # Task 1: single high-loss region across d in {10, 25, 50}, all 4 methods.
+    for d in DIMENSIONS:
+        for method in METHODS:
+            _run_setting(1, d, method, results, trajectories)
+
+    # Task 2 will be enabled in the next phase after reviewing Task 1 results.
+
+    summary = summarize(results)
+
+    save_csv(OUTPUT / "runs.csv", results)
+    save_csv(OUTPUT / "pilot_history.csv", trajectories)
+    save_csv(OUTPUT / "summary.csv", summary)
+
+    plot_errors(summary, OUTPUT)
+    plot_learning(trajectories, OUTPUT)
+
 
 if __name__ == "__main__":
     main()
