@@ -1,17 +1,8 @@
-"""
-30509 — High-Dimensional Integration to Estimate Insurance Losses
+"""Numerical routines for the insurance loss experiments.
 
-Complete the functions below using the formulas in the assignment.
-These functions will be used by 'experiments.py' to run both tasks.
-
-Throughout this file:
-- x is an array with shape (n, d): one sampled point per row.
-- Density values, conditional expected losses, and contributions are arrays of length n.
-- mean and tau are single numbers shared by all d coordinates.
-- tau always denotes a standard deviation; tau**2 is a variance.
-
-If already provided, keep the function names, arguments, and return formats unchanged.
-When you implement a function, remove the 'raise NotImplementedError' line and replace it with your code.
+Each row of x is one facility and each column is a risk factor.
+Densities, costs and contributions have one value per facility.
+The Gaussian shares a mean and standard deviation across coordinates.
 """
 
 import numpy as np
@@ -20,6 +11,12 @@ import numpy.random as rng
 # Assignment settings: do not change these.
 ETA = 0.7
 MIN_TAU = 0.25
+
+
+def _row_squared_norms(x):
+    """Sum the squares across the d columns of each of the n rows."""
+    # Equivalent to (x * x).sum(axis=1), without a second n-by-d array.
+    return np.einsum("ij,ij->i", x, x)
 
 
 def normal_density(x, mean=0.0, tau=1.0):
@@ -51,8 +48,8 @@ def normal_density(x, mean=0.0, tau=1.0):
     var = float(tau) ** 2
     diff = x if mean == 0.0 else x - mean
     # Compute squared Euclidean distance per row without allocating an extra (n, d) array.
-    sq_dist = np.einsum("ij,ij->i", diff, diff)
-    # Sum the log-normalizer and quadratic exponent before exponentiating once.
+    sq_dist = _row_squared_norms(diff)
+    # Summing log densities avoids multiplying d small factors in a loop.
     log_density = -0.5 * d * np.log(2.0 * np.pi * var) - 0.5 * sq_dist / var
     return np.exp(log_density)
 
@@ -76,29 +73,18 @@ def score_terms(x, two_regions=False):
             Return 'plus' as f_+(x) and 'minus' as f_-(x) for each facility profile.
             Include the factor 1/2 in each term.
     In both cases, plus + minus gives the total conditional expected claim cost f(x).
-
-    Hint
-    ----
-    First calculate each facility profile’s squared distance from the relevant risk configuration by summing across risk factors.
-    Then apply the exponential in the loss formula.
     """
     x = np.asarray(x, dtype=np.float64)
     if x.ndim != 2:
         raise ValueError("x must be a 2D array of shape (n, d).")
 
-    diff_plus = x - 1.0
-    sq_dist_plus = np.einsum("ij,ij->i", diff_plus, diff_plus)
-    exp_plus = np.exp(-0.5 * sq_dist_plus)
-
+    # The two mechanisms differ only in the sign of their center.
+    plus = np.exp(-0.5 * _row_squared_norms(x - 1.0))
     if not two_regions:
-        minus = np.zeros(x.shape[0], dtype=np.float64)
-        return exp_plus, minus
+        return plus, np.zeros_like(plus)
 
-    diff_minus = x + 1.0
-    sq_dist_minus = np.einsum("ij,ij->i", diff_minus, diff_minus)
-    plus = 0.5 * exp_plus
-    minus = 0.5 * np.exp(-0.5 * sq_dist_minus)
-    return plus, minus
+    minus = np.exp(-0.5 * _row_squared_norms(x + 1.0))
+    return 0.5 * plus, 0.5 * minus
 
 
 def draw_proposal(n, d, mean, tau, epsilon):
@@ -135,6 +121,7 @@ def draw_proposal(n, d, mean, tau, epsilon):
         return points
 
     # Draw from p with probability epsilon, and from r_t with probability 1 - epsilon.
+    # One choice per facility. Broadcasting (n, 1) across (n, d) keeps the whole row together.
     from_learned = rng.random(n) >= epsilon
     scales = np.where(from_learned, tau, 1.0)[:, None]
     shifts = np.where(from_learned, mean, 0.0)[:, None]
@@ -167,6 +154,7 @@ def proposal_density(x, mean, tau, epsilon):
     if epsilon == 1.0 or (mean == 0.0 and tau == 1.0):
         return normal_density(x, mean=0.0, tau=1.0)
 
+    # Either component can generate x, so the denominator includes both densities.
     p_vals = normal_density(x, mean=0.0, tau=1.0)
     r_vals = normal_density(x, mean=mean, tau=tau)
     return epsilon * p_vals + (1.0 - epsilon) * r_vals
@@ -196,10 +184,8 @@ def contributions(x, q, two_regions, crude=False):
     plus, minus = score_terms(x, two_regions=two_regions)
 
     if crude:
-        z_plus = plus
-        z_minus = minus
-        z = z_plus + z_minus
-        return z, z_plus, z_minus
+        # Sampling from p makes the density ratio one.
+        return plus + minus, plus, minus
 
     q = np.asarray(q, dtype=np.float64)
     if q.shape != (x.shape[0],):
@@ -253,6 +239,7 @@ def effective_sample_size(z):
     - ess : float, ESS_Z as defined in the assignment. Return the ESS itself,
         not the fraction ESS_Z/n.
     """
+    # Equal shares give ESS = n. A single nonzero share gives ESS = 1.
     alpha = normalized_contributions(z)
     return float(1.0 / np.dot(alpha, alpha))
 
@@ -283,12 +270,13 @@ def update_parameters(x, alpha, mean, tau):
     if x.ndim != 2 or alpha.shape != (x.shape[0],):
         raise ValueError("x must have shape (n, d) and alpha must have shape (n,).")
 
-    # Eq. (10): suggested shared mean and variance across all d risk factors.
+    # Each facility gets one weight, shared by its d readings.
     row_means = np.mean(x, axis=1)
     suggested_mean = float(np.dot(alpha, row_means))
 
+    # Center every reading on the same proposed mean. Row means alone lose within-row variation.
     diff = x - suggested_mean
-    row_sq_devs = np.einsum("ij,ij->i", diff, diff) / x.shape[1]
+    row_sq_devs = _row_squared_norms(diff) / x.shape[1]
     suggested_var = float(np.dot(alpha, row_sq_devs))
 
     # Eq. (11): smooth mean and variance with eta, enforcing the variance floor tau_min^2.

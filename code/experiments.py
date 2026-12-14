@@ -1,21 +1,8 @@
-"""
-30509 — High-Dimensional Integration to Estimate Insurance Losses
+"""Run Tasks 1 and 2 with python experiments.py.
 
-Complete the functions that organize and run the experiments.
-Use the numerical functions defined in sampling.py.
-
-One adaptive run consists of:
-- Five learning batches of 4,000 points each.
-- One fresh final batch of 20,000 points.
-
-Crude Monte Carlo and fixed importance sampling each use one
-batch of 40,000 points, without a learning stage.
-
-Run this file with:
-    python experiments.py
-
-If already provided, keep the function names, arguments, and return formats unchanged.
-When you implement a function, remove the 'raise NotImplementedError' line and replace it with your code.
+Each method uses 40,000 evaluations. Adaptive runs spend half on five
+learning batches and use the other half for an independent estimate.
+Results and plots are written to results/ alongside this file.
 """
 import numpy as np
 import numpy.random as rng
@@ -147,6 +134,7 @@ def run_once(task, d, method, seed):
     """
     if task not in (1, 2):
         raise ValueError(f"Unknown task: {task}")
+    # Seed once per run so successive batches use fresh random draws.
     rng.seed(seed)
     two_regions = task == 2
 
@@ -163,6 +151,8 @@ def run_once(task, d, method, seed):
             "pilot_ess": "",
         })
 
+        # Round zero records the starting Gaussian. Update only after weighting
+        # the batch under the proposal that actually generated it.
         for round_idx in range(1, ROUNDS + 1):
             x_pilot = draw_proposal(BATCH_SIZE, d, mean, tau, epsilon)
             q_pilot = proposal_density(x_pilot, mean, tau, epsilon)
@@ -178,7 +168,8 @@ def run_once(task, d, method, seed):
                 "pilot_ess": pilot_ess,
             })
 
-        # Freeze q_5 and estimate J_d from a fresh final batch.
+        # Conditional on the learned q_5, fresh draws give an unbiased estimate.
+        # Pilot draws came from earlier proposals and stay out of this average.
         final_size = FINAL_SIZE
         x_final = draw_proposal(final_size, d, mean, tau, epsilon)
         q_final = proposal_density(x_final, mean, tau, epsilon)
@@ -251,6 +242,7 @@ def summarize(results):
     For median_ess_fraction, take the median of the individual
     runs' final ESS fractions; do not pool their samples.
     """
+    # Each run contributes one error and one ESS fraction, regardless of batch size.
     grouped = {}
     for row in results:
         key = (row["task"], row["dimension"], row["method"])
@@ -287,6 +279,8 @@ def summarize(results):
 def _run_setting(task, d, method, results, trajectories):
     """Run REPEATS independent seeds for one (task, d, method) setting."""
     benchmark = exact_integral(d)
+    # Symmetry gives each mechanism half the exact loss. These values are
+    # used for evaluation only and never enter the learning loop.
     half_benchmark = benchmark / 2.0
 
     for run in range(1, REPEATS + 1):
@@ -323,50 +317,7 @@ def _run_setting(task, d, method, results, trajectories):
 
 
 def main():
-    """
-    Run both tasks, save the results, and generate the figures.
-
-    Task 1
-    ------
-    Run every method in METHODS at each dimension in DIMENSIONS,
-    with REPEATS independent runs per setting.
-
-    Task 2
-    ------
-    Use only d=25. Run crude MC and both adaptive settings, with
-    REPEATS independent runs per setting. Omit fixed importance
-    sampling.
-
-    For each run
-    ------------
-    Obtain its seed using seed_for_run(), then call run_once().
-    After it finishes, use exact_integral() to add these fields
-    to its result dictionary:
-
-    "run"            : run index, from 1 to REPEATS
-    "exact_integral" : benchmark value
-    "relative_error": absolute error divided by the benchmark
-    "positive_ratio": positive component estimate / (benchmark / 2),
-                      or "" for Task 1
-    "negative_ratio": negative component estimate / (benchmark / 2),
-                      or "" for Task 1
-
-    For every trajectory entry, also attach the identifying fields
-    "task", "dimension", "method", "run", and "seed".
-
-    Save the following files in OUTPUT using save_csv():
-    ----
-    runs.csv          : all individual run records
-    pilot_history.csv : all adaptive trajectories
-    summary.csv       : the output of summarize(results)
-
-    Finally, call:
-        plot_errors(summary, OUTPUT)
-        plot_learning(trajectories, OUTPUT)
-        plot_components(results, OUTPUT)
-
-    Keep every run, including those with poor estimates.
-    """
+    """Run all 15 settings and save every run, its learning history and the summaries."""
     OUTPUT.mkdir(exist_ok=True)
 
     results = []
@@ -377,7 +328,9 @@ def main():
         for method in METHODS:
             _run_setting(1, d, method, results, trajectories)
 
-    # Task 2 will be enabled in the next phase after reviewing Task 1 results.
+    # Task 2: two symmetric claim mechanisms at d=25, without fixed IS.
+    for method in ("crude", "adaptive_0", "adaptive_0.2"):
+        _run_setting(2, 25, method, results, trajectories)
 
     summary = summarize(results)
 
@@ -387,6 +340,7 @@ def main():
 
     plot_errors(summary, OUTPUT)
     plot_learning(trajectories, OUTPUT)
+    plot_components(results, OUTPUT)
 
 
 if __name__ == "__main__":

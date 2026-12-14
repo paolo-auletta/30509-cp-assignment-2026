@@ -1,4 +1,4 @@
-"""Substantive verification suite for sampling.py and Task 1 in experiments.py."""
+"""Substantive verification suite for the sampling and experiment functions."""
 
 import sys
 from pathlib import Path
@@ -206,6 +206,34 @@ def test_run_once_draw_trace():
     assert calls[-1][2] == res["final_mean"] and calls[-1][3] == res["final_tau"]
 
 
+def test_paired_contributions():
+    """The Task 1 reflection must give the same contribution for every facility."""
+    rng = np.random.default_rng(42)
+    for d in exp.DIMENSIONS:
+        x = rng.standard_normal((1000, d))
+        y = 1.0 - x
+        crude, _, _ = s.contributions(x, None, False, crude=True)
+        fixed, _, _ = s.contributions(y, s.normal_density(y, mean=1.0), False)
+        np.testing.assert_allclose(fixed, crude, rtol=1e-12, atol=0)
+
+
+def test_two_mechanisms():
+    """Check the two costs independently of the vectorized scoring routine."""
+    x = np.array([[1., 1.], [-1., -1.], [0., 0.]])
+    q = s.proposal_density(x, 0.4, 0.8, 0.2)
+    total, plus, minus = s.contributions(x, q, True)
+    weights = s.normal_density(x) / q
+    expected = 0.5 * np.exp(-np.array([0., 4., 1.]))
+    np.testing.assert_allclose(plus, weights * expected)
+    np.testing.assert_allclose(minus, weights * expected[[1, 0, 2]])
+    np.testing.assert_allclose(total, plus + minus)
+
+    for method in ("crude", "adaptive_0", "adaptive_0.2"):
+        result, _ = exp.run_once(2, 25, method, exp.seed_for_run(2, 25, method, 1))
+        combined = result["positive_estimate"] + result["negative_estimate"]
+        np.testing.assert_allclose(combined, result["estimate"], rtol=1e-12, atol=0)
+
+
 def test_summarize():
     mock_rows = [
         {"task": 1, "dimension": 25, "method": "fixed", "relative_error": 0.3, "ess_fraction": 0.1},
@@ -234,6 +262,8 @@ if __name__ == "__main__":
         test_update_parameters_exact_and_floor,
         test_run_once_contract_and_determinism,
         test_run_once_draw_trace,
+        test_paired_contributions,
+        test_two_mechanisms,
         test_summarize,
     ):
         fn()
