@@ -1,0 +1,365 @@
+% Build from this folder with: tectonic report.tex
+% First regenerate the data-driven TikZ panels with: python3 make_figures.py
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=20mm,top=21mm,bottom=20mm,headheight=14pt,headsep=6mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,microtype,tikz}
+\usepackage{fontspec} % Latin Modern Roman, the default in XeLaTeX
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Estimating insurance losses in high dimensions},pdfauthor={Paolo Auletta}}
+\definecolor{ink}{HTML}{132539}
+\definecolor{slate}{HTML}{40576A}
+\definecolor{grid}{HTML}{D9E2E6}
+\definecolor{crude}{HTML}{3156B7}
+\definecolor{fixed}{HTML}{BF481F}
+\definecolor{learn}{HTML}{00786C}
+\definecolor{mix}{HTML}{943C76}
+\makeatletter
+\def\ps@paper{\def\@oddhead{\vbox{\hbox to\textwidth{\small\color{slate}%
+\textbf{30509}\enspace Computer Programming\hfil Paolo Auletta}\vskip 4pt\color{grid}\hrule height .6pt}}%
+\let\@evenhead\@oddhead\def\@oddfoot{\hfil\small\color{slate}\thepage\hfil}\let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{paper}
+\setlength\parindent{0pt}
+\setlength\parskip{3.5pt}
+\renewcommand{\baselinestretch}{1.025}
+\newcommand{\topic}[1]{\par\addvspace{8pt}{\large\bfseries\color{ink}#1\par}\nobreak}
+\newcommand{\figtext}[2]{\par\begingroup\small\color{slate}\textbf{\color{ink}#1.}\enspace #2\par\endgroup}
+\newcommand{\ESS}{\mathrm{ESS}_Z}
+\newcommand{\normal}{\mathcal N}
+\newcommand{\E}{\mathbb E}
+\newcommand{\bvec}{\mathbf 1_d}
+\newcommand{\cost}{q^\star}
+\newcommand{\tight}{\setlength{\parskip}{0pt}}
+\begin{document}
+\setlength{\abovedisplayskip}{5pt}\setlength{\belowdisplayskip}{5pt}
+\setlength{\abovedisplayshortskip}{3pt}\setlength{\belowdisplayshortskip}{4pt}
+\color{ink}
+{\fontsize{21}{24}\selectfont\bfseries Estimating insurance losses in high dimensions\par}
+\topic{Task 1 \enspace Sampling rare, high-cost facilities}
+To estimate the average annual claim cost $J_d$, the insurer needs to know both how common each
+risk profile is and how costly its claims are. Each facility has $d$ independent standard normal risk factors with
+joint density $p$. Its expected cost $f$ peaks at $b=\bvec$.
+\[
+ p=\normal(0,I_d),\qquad f(x)=\exp\!\left(-\tfrac12\textstyle\sum_{j=1}^d(x_j-1)^2\right),
+ \qquad J_d=\E_p[f(X)]=\int f(x)p(x)\,dx .
+\]
+Small deviations from $b$ add up. If every factor differs from one by $0.3$, the cost falls from $0.64$ at
+$d=10$ to $0.11$ at $d=50$. As $d$ grows, keeping the cost high requires more factors to be close to one at once.
+
+\topic{Where does half the expected loss come from?}
+To see how rare these facilities are, we can start with the most expensive ones and calculate what
+fraction of the portfolio accounts for half of $J_d$.\footnote{%
+The cutoff $c$ satisfies $\int_{f(x)\ge c} f(x)p(x)\,dx=J_d/2$. We can use $f(X)=e^{-U/2}$ with $U=\|X-b\|^2\sim\chi'^2_d(d)$
+to solve for $c$ and compute the portfolio share $P_p(U\le -2\log c)$.}
+
+At $d=10$, that fraction is about 2\%. At $d=50$, it falls to 1.36 facilities per million.
+A \textbf{crude Monte Carlo (MC)} sample of 40,000 facilities then has a 94.7\% chance of missing this group.
+In fact, of the ten runs, only run~4 included a facility from this group, and that single draw supplied
+almost 90\% of the estimate.
+
+Could a different method reduce the influence of a single draw? Both adaptive methods lowered
+median error at every dimension (Figure~1). At $d=50$, it fell from 67.5\% to 0.0138\% without exploration
+and 0.214\% with it. Their higher \textbf{effective sample size (ESS)} fractions in Table~1 also show that
+sampled facilities contributed more evenly at the same budget.
+
+\smallskip
+\begin{minipage}[t]{72mm}\tight
+\textbf{Relative error by dimension (\%)}\par\vspace{2mm}
+\input{figures/review_error_revised.tex}\par
+\figtext{Figure 1}{Markers show medians and bars span ten runs on a log scale. Rows follow Table~1.}
+\end{minipage}\hfill
+\begin{minipage}[t]{92mm}\tight
+\textbf{Accuracy and effective sample size}\par\vspace{2mm}
+\input{figures/table_revised.tex}\par
+\figtext{Table 1}{Median and range of relative error $|\widehat J-J_d|/J_d$ and median final $\ESS/N$, in percent. $N$ excludes pilot draws.}
+\end{minipage}
+
+\topic{Why fixed importance sampling mirrors crude Monte Carlo}
+After crude MC, I tested \textbf{fixed importance sampling (IS)}, which draws from $q=\normal(b,I_d)$
+to sample more facilities near the cost peak $b$. Across ten
+runs at $d=50$, it reached the group responsible for half the loss 34,715 times, compared with
+once for crude MC. Yet fixed IS offered no consistent improvement at any dimension.
+
+The answer lies in the correction for sampling expensive profiles more often. Each cost gets a weight
+$p(y)/q(y)$, and since $q$ is proportional to $f$, the cost cancels out of each corrected contribution.
+\[
+ Z(y)=f(y)\frac{p(y)}{q(y)}
+ =e^{-\|y-b\|^2/2}\frac{e^{-\|y\|^2/2}}{e^{-\|y-b\|^2/2}}
+ =e^{-\|y\|^2/2}.
+\]
+Crude MC samples around $0$ and gets its largest contributions near $b$. Fixed IS reverses those roles.
+If we take a crude draw $X$, setting $Y=b-X$ gives $Y\sim q$ and $Z(Y)=f(X)$. Paired draws would give
+identical estimates, so the two estimators have the same distribution. The gap at $d=25$ (6.41\% versus
+14.8\%) reflects sampling variability across ten runs per method.
+
+\newpage
+\topic{An ideal proposal gives every draw the same contribution}
+Both crude MC and fixed IS rely heavily on a few draws. Could we choose a distribution that makes
+every sampled facility contribute equally after weighting? The common contribution must be $J_d$
+because the estimator is unbiased. Even one draw would give the exact answer, with \textbf{zero variance}
+and $\ESS/N=100\%$.
+
+Solving $f(x)p(x)/\cost(x)=J_d$ for the sampling density and completing the square gives
+\[
+ \cost(x)=\frac{f(x)p(x)}{J_d}
+ \propto\exp\!\left(-\tfrac12\bigl[\|x-b\|^2+\|x\|^2\bigr]\right)
+ \propto e^{-\|x-b/2\|^2},
+ \qquad \cost=\normal(b/2,I_d/2).
+\]
+Under $\cost$, the probability of sampling any group equals its share of expected loss. At $d=50$,
+each draw would therefore have a 50\% chance of reaching the group that crude MC usually missed.
+
+\topic{Learning the ideal proposal from samples}
+Starting from $p$, I drew five batches of 4,000 profiles from $q_t=(1-\epsilon)\normal(m_t b,\tau_t^2 I_d)+\epsilon p$.
+Here $\epsilon$ is the chance of drawing from $p$. I weighted each profile by its share of the loss, $\alpha_i=Z_i/\sum_k Z_k$.
+Since $Z_i=f(Y_i)p(Y_i)/q_t(Y_i)=J_d\cost(Y_i)/q_t(Y_i)$, dividing by the total cancels $J_d$. We can
+therefore estimate the mean and variance of $\cost$ using these weights. Each update moved 70\% toward
+those estimates, keeping $\tau\ge0.25$. I then used 20,000 fresh draws from $q_5$ to estimate $J_d$.
+
+\smallskip
+\input{figures/review_learning.tex}
+\figtext{Figure 2}{At $d=25$, thin lines trace runs, markers show medians and dotted lines mark the targets $0.5$ and $1/\sqrt{2}$.}
+
+After five updates at $d=25$, the means ranged from $0.494$ to $0.501$ and the standard deviations from
+$0.706$ to $0.709$ across all 20 runs. At $d=50$ without exploration, the group responsible for half the loss
+received 49.16\% of final draws across ten runs. The sampler learned this split without knowing the cutoff.
+
+With $\epsilon=0.2$, the fitted Gaussian barely changed. Yet one draw in five still came from $p$ on average.
+As in crude MC, few reached the group, so its share fell to 39.34\%. Weighting by $p/q_5$ preserves
+unbiasedness. With fewer draws from the fitted Gaussian, median error rose but stayed below 1\%.
+
+\topic{Task 2 \enspace Exploration with two claim mechanisms}
+In Task~1, a single Gaussian could match the ideal proposal exactly. Task~2 introduces a second
+claim mechanism whose cost peaks at $-b$, opposite the original peak at $b$. A proposal that fits
+one mechanism well may now miss much of the loss from the other.
+
+At $d=25$, the new cost is $f_+(x)+f_-(x)$, where $f_+(x)=f(x)/2$ and $f_-(x)=f(-x)/2$. The first
+mechanism contributes half of the Task~1 average, $J_{25}/2$. Since $X$ and $-X$ have the same distribution,
+the second contributes just as much. The total stays at $J_{25}$. I kept the budget and learning rule
+unchanged and used the combined cost in every update.
+
+\smallskip
+\input{figures/comparison_revised.tex}
+\figtext{Table 2}{Relative errors and final $\ESS/N$ in percent at $d=25$. Each setting uses ten independent
+runs. Task~1 medians are repeated for comparison.}
+
+The biggest surprise in Table~2 is that crude MC now has the lowest median error. Adaptive sampling
+without exploration, the clear winner in Task~1, typically underestimated the loss by almost half.
+Did it underestimate both mechanisms or miss one almost entirely?
+
+\newpage
+\topic{An almost perfect estimate of half the loss}
+To see where the shortfall came from, we can estimate each mechanism's contribution separately on the same draws.
+Figure~3 divides each estimate by its true value, $J_{25}/2$. Recovering half of each mechanism would
+give two ratios of $0.5$. Recovering one in full and missing the other would give $1$ and $0$. Both
+outcomes give the same total estimate because the two mechanisms carry equal weight.
+
+\smallskip
+\input{figures/review_paired_components.tex}
+\figtext{Figure 3}{Each row joins the fractions recovered for the two mechanisms, $R_+=\widehat J_+/(J_{25}/2)$ and
+$R_-=\widehat J_-/(J_{25}/2)$. The dashed line marks exact recovery. Runs are numbered independently in each panel.}
+
+In six of ten runs without exploration, one ratio was near one and the other near zero. Why only six?
+Runs 3 and 4 offer a clue. In both, the negative mechanism supplied about 56\% of the first batch's
+estimated loss. In run~4 each update reinforced that lead. The final coordinate mean and
+standard deviation were $-0.49$ and $0.71$, almost ideal for the negative mechanism alone.
+
+In run~3, the positive mechanism overtook the negative one in the third batch. The mean ended
+near zero and the sampler recovered about three quarters of each cost. Even a proposal tilted toward
+one side can still draw an influential profile from the other. In run~8, a single draw supplied 79\%
+of the estimated cost from $f_+$.
+
+\topic{Why did the effective sample size look so good?}
+The ideal sampler in Task~1 would give $J_d$ on every draw. In run~4, the sampler came close to
+achieving this for the negative mechanism alone. Nearly every weighted contribution was close to
+$J_{25}/2$, so their average was 49.90\% too low. Those contributions were so similar that ESS reached
+99.25\% of its maximum. ESS measures how evenly the sampled facilities contribute. It has no way
+to flag the loss from facilities the sampler never saw.
+
+Exploration gave both mechanisms a chance to influence each update. Every run recovered at least
+half of each mechanism's loss, and median error fell. Why did median ESS fall too? A few large
+contributions from the neglected side could fill much of the gap while making the estimate depend
+heavily on those draws. In run~5 of the right panel, the error was under 5\% even though ESS was
+just 0.26\% of its maximum.
+
+\topic{The limits of a single Gaussian}
+The ideal Task~2 proposal is an \textbf{equal mixture of two Gaussians} centered at $\pm b/2$. Each coordinate
+has mean zero and variance $0.5+0.5^2=0.75$, combining the spread within each group with the
+distance of its center from zero. Even with these exact moments, a single Gaussian gives $\normal(0,0.75I_{25})$.
+
+\smallskip
+\begin{minipage}[t]{82mm}\tight
+\vspace{0pt}
+\input{figures/review_average.tex}
+\figtext{Figure 4}{Densities of $\bar Y$ with $|\bar Y|\leq0.2$ shaded.}
+\end{minipage}\hfill
+\begin{minipage}[t]{81mm}
+\vspace{0pt}
+\setlength{\parskip}{5pt}
+Figure~4 shows the average of each facility's 25
+readings. In the ideal mixture they share a center,
+so the average stays near one of the two peaks.
+
+In a single Gaussian centered at zero, independent
+readings tend to cancel. It puts 75\% of draws
+where just 1.7\% of the loss occurs.
+
+That leaves little gain per draw to offset the
+20,000 draws spent on learning. Even with the
+exact moments, the relative standard error is
+23.7\%, compared with 17.1\% for crude MC
+using all 40,000 draws. Could giving each group
+its own center help?
+\end{minipage}
+
+\newpage
+\topic{Task 3 \enspace Adapting the sampler to different patterns of risk}
+
+\topic{3.1 \enspace One Gaussian for each mechanism}
+In Task~2, run~4 estimated the loss from the negative mechanism almost perfectly and missed nearly
+all of the positive one. The fitted Gaussian had a mean of $-0.49$ in each coordinate. What would
+happen if we also sampled from a second Gaussian centered at $+0.49$?
+
+There is a reason to expect the second fit to be just as good. Changing the sign of every reading
+turns a facility with a high cost under $f_-$ into one with the same cost under $f_+$. The two
+facilities are equally common in the portfolio, since $p(x)=p(-x)$. So whatever the sampler learns
+about where to find one mechanism also tells it where to find the other.
+
+I tested this form of \textbf{mixture importance sampling} in ten runs. In each learning batch I used only the cost
+from $f_-$ to update the Gaussian. This gives the sampler the same job it handled well in Task~1.
+I then kept the fitted standard deviation and reversed the sign of the mean to obtain the second
+Gaussian. Each supplied 10,000 fresh draws, keeping the total budget at 40,000 evaluations.
+
+For each draw, I evaluated \emph{both} claims. If $r_-$ and $r_+$ are the two Gaussian densities, the sampling
+density across the whole batch is their average. I used this density to weight each draw.
+\[
+ q(x)=\tfrac12 r_-(x)+\tfrac12 r_+(x), \qquad
+ Z(x)=\bigl[f_+(x)+f_-(x)\bigr]\frac{p(x)}{q(x)} .
+\]
+This allocation gives the two mechanisms equal attention even if one dominates the first batch.
+With the ideal centers $\pm b/2$ and standard deviation $1/\sqrt{2}$, the mixture would match the two
+peaks in Figure~4 exactly and every weighted contribution would equal $J_{25}$.
+
+\smallskip
+{\small\renewcommand{\arraystretch}{1.12}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}\toprule
+Sampling method & Median error & Largest error & Median $\ESS/N$\\\midrule
+\textcolor{learn}{One Gaussian, $\epsilon=0$} & 48.8\% & 49.9\% & 15.7\%\\
+\textcolor{mix}{One Gaussian with exploration, $\epsilon=0.2$} & 14.6\% & 43.9\% & 0.308\%\\
+Two Gaussians, equal allocation & \textbf{0.00923\%} & \textbf{0.0438\%} & \textbf{99.95\%}\\
+\bottomrule\end{tabular*}\par}
+\figtext{Table 3}{Ten runs per method at $d=25$. The two-Gaussian experiment reused the seeds of the first row.}
+
+As we can see in Table~3, the largest error across all ten runs was below 0.05\%. Given what happened in run~4, I also checked
+whether an overestimate on one side had hidden a shortfall on the other. In every run, each
+mechanism was within 0.06\% of its own target. Symmetry lets us learn both centers from one
+mechanism. If the two costs differed in shape, we could fit a Gaussian to each separately.
+
+\topic{3.2 \enspace Should exploration stop once learning ends?}
+Why did the sampler get so good at finding just one kind of facility in run~4? Each update moved
+the mean toward the profiles contributing most to the estimate and fitted the standard deviation
+to their spread. This \textbf{exploitation} reinforced the negative side's early lead. With \textbf{exploration},
+one draw in five still came from $p$ on average, giving the other side a chance to influence the next update.
+
+We see a similar idea in \textbf{simulated annealing}. Just as the sampler risks overlooking the second
+peak, a search that only moves downhill risks getting stuck in a local minimum. Does $\epsilon$ then play
+the same role as temperature? Both encourage exploration, but in different ways. Temperature sets the
+probability $e^{-\Delta/T}$ of accepting an uphill move of size $\Delta$, while $\epsilon$ sets the chance of drawing from $p$.
+With $\epsilon=0.2$, every final draw counts and $p/q_t\leq5$ because $q_t\geq0.2p$. As the temperature falls, the search explores less.
+Could we borrow that idea and explore only while learning, then rely on the fitted Gaussian alone?
+
+I tested four schedules in 100 new Task~2 trials, using the same random numbers across schedules.
+Each used 20,000 learning draws and 20,000 final draws, with $\epsilon=0.2$ when exploring and zero otherwise.
+
+{\small\renewcommand{\arraystretch}{1.1}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}\toprule
+Exploration schedule & Never & Learning only & Final draws only & Both stages\\\midrule
+Median error & 47.4\% & 22.8\% & 16.2\% & \textbf{14.2\%}\\
+Runs with a shortfall & 75 & 31 & 12 & \textbf{6}\\
+\bottomrule\end{tabular*}\par}
+\figtext{Table 4}{A shortfall means recovering less than half of either mechanism's loss in a run ($R_+<0.5$ or $R_-<0.5$).}
+
+Surprisingly, exploring only at the end gave a lower median error than exploring only during
+learning. A rare positive profile can steer the next update during learning. In the final sample it
+contributes directly to the estimate. Even with exactly the same fitted Gaussian, turning exploration
+off after learning raised shortfalls from 6 to 31. Finding one optimum can be enough in a search.
+Here the insurer still needs an estimate of the loss from both sides.
+
+\newpage
+\setlength{\parskip}{2pt}
+\linespread{0.98}\selectfont
+\topic{3.3 \enspace When warning signs cluster on one production line}
+In Task~2, exploration helped us find expensive facilities the sampler had overlooked. But what if
+two facilities look equally risky to the sampler and only one shows signs of a shared fault?
+Imagine five production lines with five readings each. Both facilities below have five elevated
+readings. What matters is where they occur.
+
+\smallskip
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.style={inner sep=0pt,text=slate,font=\small}]
+\foreach \offset/\titletext/\which in {0/{A\enspace Spread across five lines}/0,88/{B\enspace Concentrated on one line}/1}{
+ \begin{scope}[xshift=\offset mm]
+ \node[anchor=west,text=ink,font=\small\bfseries] at (0,35) {\titletext};
+ \foreach \row in {1,...,5}{
+  \pgfmathsetmacro{\level}{33-6.2*\row}
+  \node[anchor=west] at (0,\level) {Line \row};
+  \draw[grid,line width=1.1pt] (14,\level) -- (80,\level);
+  \foreach \col in {1,...,5}{
+   \pgfmathtruncatemacro{\hot}{(\which==0 && \col==\row)||(\which==1 && \row==1)}
+   \ifnum\hot=1
+    \node[fill=fixed,text=white,rounded corners=2.7mm,minimum width=9.6mm,minimum height=5.5mm,font=\small\bfseries]
+       at ({11+12*\col},\level) {0.8};
+   \else
+    \node[draw=grid,fill=grid!20,rounded corners=2.7mm,minimum width=9.6mm,minimum height=5.5mm]
+       at ({11+12*\col},\level) {0.3};
+   \fi
+  }
+ }
+ \end{scope}
+}
+\end{tikzpicture}
+\figtext{Figure 5}{Each row represents one production line. Moving the five elevated readings changes neither the
+facility average nor its squared distance from either claim peak. Task~2 assigns both facilities the same cost.}
+
+Five warnings on one line could signal a fault serious enough to shut it down. To capture this risk, I changed only the claim function, keeping the portfolio and learning rule fixed.
+
+\topic{Modeling the cost of a shared fault}
+We can measure \textbf{disagreement within a line} by subtracting the line average from each reading and squaring
+the differences. Let $W$ be their sum across all five lines. In facility B every reading equals its own
+line's average, so $W=0$. In facility A each line has average $0.4$. Its five readings contribute
+$(0.8-0.4)^2+4(0.3-0.4)^2=0.2$, giving $W=1$ for the whole facility.
+
+To make a shared fault more costly than scattered warnings, we can keep both claim peaks and let the cost
+fall faster as readings on the same line diverge. This gives
+\[
+ f_{\mathrm{new}}(x)=\bigl[f_+(x)+f_-(x)\bigr]\,e^{-4W(x)} .
+\]
+This leaves B's cost unchanged and reduces A's by a factor of $e^4$, making B about 55 times as
+expensive. I chose 4 for illustration. Any positive coefficient would favor B.
+
+Both profiles still have the same sampling density. Within each Gaussian the readings are independent
+and identically distributed, so rearranging them only changes the order of the factors in a product.
+
+\topic{Why can't the sampler learn this pattern?}
+Let $S$ be the sum of squared deviations from the facility average. In A, every line has the same average,
+so all the spread is \emph{within} lines. In B, readings agree on each line, so all the spread is \emph{between}
+lines. Consider facilities where more than half the spread is between lines.
+
+A common shift leaves all differences unchanged, and scaling multiplies both spreads by the same factor. Their ratio therefore stays fixed, even for exploratory draws from $p$.
+
+I repeated the Task~2 runs with the new cost and the same seeds. As expected, the fitted Gaussians
+changed but each draw stayed on the same side of the threshold. Only 2,384 of 400,000 final draws
+(0.60\%) fell in this group, which now accounts for 43\% of expected loss.\footnote{%
+Write $L=S-W$. Under $p$, $L$ and $W$ are independent $\chi^2$ variables with 4 and 20 degrees of freedom.
+Weighting by the Task~2 cost scales both by $1/2$. The extra factor $e^{-4W}$ changes the scale of $W$ to $1/10$,
+so the loss share is $P_p(5L>W)$ and the new expected loss is $J_{25}/5^{10}$.}
+Median error rose from 49\% to 57\% without exploration and from 15\% to 56\% with it.
+
+In Task~1 the sampler could learn where the loss came from by moving a single center. Task~2 needed two centers to cover both groups efficiently. Here even two centers miss the pattern. To sample it more often, we could let each line's five readings move together independently of the other lines.
+
+\smallskip
+{\fontsize{8.5}{9.6}\selectfont\color{slate}\textit{Use of AI.} I used AI mainly to explore ideas, check my intuitions and polish my work. I first worked through the starter code myself. AI helped me write much of the simulation and plotting code, which I then debugged and refined with it until I understood each step. In Section~3.3, for instance, equal counts could hide draws crossing the threshold in opposite directions. So I reused the same seeds and checked that each final draw stayed on the same side.
+
+For Tasks~1 and~2, I began drafting the report from notes I took during the first few days of coding and analysis. Once I was happy with the argument and its structure, I asked several AI agents to review the draft independently. Their suggestions often went in a different direction from what I had in mind. One draft opened by asking how often we would sample the facilities responsible for half the loss. I liked the question, but I wanted readers to see first how even small deviations add up across dimensions. Only then could they appreciate why those facilities might be so rare. That became the starting point for the next section.
+
+For Task~3, I brought AI in earlier. I brainstormed with an agent and ran quick experiments to see which ideas held up. I wanted a case where even two centers would fail for a reason an insurer might care about. That led me to the five production lines. Once I had chosen the experiments, I followed the same drafting and review process as before.\par}
+\end{document}

@@ -1,0 +1,22 @@
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.style={inner sep=0pt,text=slate,font=\small}]
+\foreach \offset/\titletext/\which in {0/{A\enspace Spread across five lines}/0,88/{B\enspace Concentrated on one line}/1}{
+ \begin{scope}[xshift=\offset mm]
+ \node[anchor=west,text=ink,font=\small\bfseries] at (0,35) {\titletext};
+ \foreach \row in {1,...,5}{
+  \pgfmathsetmacro{\level}{33-6.2*\row}
+  \node[anchor=west] at (0,\level) {Line \row};
+  \draw[grid,line width=1.1pt] (14,\level) -- (80,\level);
+  \foreach \col in {1,...,5}{
+   \pgfmathtruncatemacro{\hot}{(\which==0 && \col==\row)||(\which==1 && \row==1)}
+   \ifnum\hot=1
+    \node[fill=fixed,text=white,rounded corners=2.7mm,minimum width=9.6mm,minimum height=5.5mm,font=\small\bfseries]
+       at ({11+12*\col},\level) {0.8};
+   \else
+    \node[draw=grid,fill=grid!20,rounded corners=2.7mm,minimum width=9.6mm,minimum height=5.5mm]
+       at ({11+12*\col},\level) {0.3};
+   \fi
+  }
+ }
+ \end{scope}
+}
+\end{tikzpicture}
